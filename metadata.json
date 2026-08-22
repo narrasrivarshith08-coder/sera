@@ -1,0 +1,6 @@
+{
+  "name": "SERA - Accessible Voice Assistant",
+  "description": "An accessible voice assistant for seniors and everyday users featuring voice recognition, calls, reminders, groceries, travel booking, and custom UI theming.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

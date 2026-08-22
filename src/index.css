@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+@keyframes gradientShiftDark {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes gradientShiftLight {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+/* Dark Mode Canvas */
+.sera-canvas-dark {
+  background: linear-gradient(145deg, #090d16 0%, #111728 50%, #0d121f 100%);
+  background-size: 200% 200%;
+  animation: gradientShiftDark 20s ease infinite;
+  color: #f1f5f9;
+}
+
+/* Light Mode Canvas */
+.sera-canvas-light {
+  background: linear-gradient(145deg, #f8fafc 0%, #f1f5f9 50%, #e2e8f0 100%);
+  background-size: 200% 200%;
+  animation: gradientShiftLight 20s ease infinite;
+  color: #0f172a;
+}
+
+/* High Contrast Mode Canvas */
+.sera-canvas-highcontrast {
+  background: #000000 !important;
+  color: #ffffff !important;
+}
+
+/* Glass Surface Styles */
+.sera-card-dark {
+  background: rgba(15, 23, 42, 0.75);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(51, 65, 85, 0.7);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+}
+
+.sera-card-light {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.06), 0 4px 6px -4px rgba(15, 23, 42, 0.04);
+}
+
+.sera-card-highcontrast {
+  background: #09090b !important;
+  border: 2px solid #facc15 !important;
+  color: #ffffff !important;
+}
+
+/* Custom smooth scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.1);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.4);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.7);
+}
