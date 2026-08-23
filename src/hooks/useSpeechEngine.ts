@@ -5,20 +5,27 @@ import { playListenStartSound, playListenStopSound, playSuccessChime, playEmerge
 interface SpeechEngineProps {
   themeConfig: ThemeConfig;
   onTranscriptRecognized: (text: string) => void;
+  onTranscriptUpdate?: (text: string) => void;
 }
 
-export function useSpeechEngine({ themeConfig, onTranscriptRecognized }: SpeechEngineProps) {
+export function useSpeechEngine({ themeConfig, onTranscriptRecognized, onTranscriptUpdate }: SpeechEngineProps) {
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(true);
+  const [speechError, setSpeechError] = useState<string | null>(null);
   const [audioLevel, setAudioLevel] = useState(0);
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
 
   const recognitionRef = useRef<any>(null);
+  const transcriptRecognizedRef = useRef(onTranscriptRecognized);
+  const transcriptUpdateRef = useRef(onTranscriptUpdate);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const animationFrameRef = useRef<number | null>(null);
+
+  transcriptRecognizedRef.current = onTranscriptRecognized;
+  transcriptUpdateRef.current = onTranscriptUpdate;
 
   // Load available SpeechSynthesis voices
   useEffect(() => {
@@ -63,20 +70,40 @@ export function useSpeechEngine({ themeConfig, onTranscriptRecognized }: SpeechE
 
       recognition.onstart = () => {
         setIsListening(true);
+        setSpeechError(null);
         if (themeConfig.soundEffectsEnabled) {
           playListenStartSound();
         }
       };
 
       recognition.onresult = (event: any) => {
-        const transcript = event.results?.[0]?.[0]?.transcript;
-        if (transcript) {
-          onTranscriptRecognized(transcript);
+        let liveTranscript = '';
+        let finalTranscript = '';
+
+        for (let index = event.resultIndex || 0; index < event.results.length; index += 1) {
+          const result = event.results[index];
+          const text = result?.[0]?.transcript || '';
+          liveTranscript += text;
+          if (result.isFinal) {
+            finalTranscript += text;
+          }
+        }
+
+        if (liveTranscript) {
+          transcriptUpdateRef.current?.(liveTranscript.trim());
+        }
+        if (finalTranscript.trim()) {
+          transcriptRecognizedRef.current(finalTranscript.trim());
         }
       };
 
       recognition.onerror = (event: any) => {
         console.warn('Speech recognition error:', event.error);
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setSpeechError('Microphone permission was denied. Allow microphone access in your browser settings.');
+        } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+          setSpeechError('Speech recognition is temporarily unavailable.');
+        }
         setIsListening(false);
         stopAudioAnalysis();
         if (themeConfig.soundEffectsEnabled) {
@@ -93,6 +120,7 @@ export function useSpeechEngine({ themeConfig, onTranscriptRecognized }: SpeechE
     } catch (err) {
       console.warn('Speech recognition init error:', err);
       setSpeechSupported(false);
+      setSpeechError('Speech recognition is unavailable in this browser.');
     }
 
     return () => {
@@ -103,7 +131,7 @@ export function useSpeechEngine({ themeConfig, onTranscriptRecognized }: SpeechE
       }
       stopAudioAnalysis();
     };
-  }, [themeConfig.soundEffectsEnabled, onTranscriptRecognized]);
+  }, [themeConfig.soundEffectsEnabled]);
 
   // Audio level analysis for visualizer
   const startAudioAnalysis = async () => {
@@ -167,10 +195,12 @@ export function useSpeechEngine({ themeConfig, onTranscriptRecognized }: SpeechE
     }
     if (recognitionRef.current && !isListening) {
       try {
+        setSpeechError(null);
         recognitionRef.current.start();
         startAudioAnalysis();
       } catch (err) {
         console.warn('Recognition start failed:', err);
+        setSpeechError('Could not start the microphone. Please try again.');
       }
     }
   }, [isListening, isSpeaking]);
@@ -253,6 +283,7 @@ export function useSpeechEngine({ themeConfig, onTranscriptRecognized }: SpeechE
     isListening,
     isSpeaking,
     speechSupported,
+    speechError,
     audioLevel,
     availableVoices,
     toggleListening,

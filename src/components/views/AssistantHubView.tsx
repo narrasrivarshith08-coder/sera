@@ -11,6 +11,7 @@ interface AssistantHubViewProps {
   isSpeaking: boolean;
   isThinking: boolean;
   speechSupported: boolean;
+  speechError: string | null;
   audioLevel: number;
   transcript: string;
   response: string;
@@ -31,6 +32,7 @@ export const AssistantHubView: React.FC<AssistantHubViewProps> = ({
   isSpeaking,
   isThinking,
   speechSupported,
+  speechError,
   audioLevel,
   transcript,
   response,
@@ -63,6 +65,7 @@ export const AssistantHubView: React.FC<AssistantHubViewProps> = ({
         isSpeaking={isSpeaking}
         isThinking={isThinking}
         speechSupported={speechSupported}
+        speechError={speechError}
         audioLevel={audioLevel}
         themeConfig={themeConfig}
         onToggleListening={onToggleListening}

@@ -133,6 +133,76 @@ const DEFAULT_NOTIFICATIONS: AppNotification[] = [
   },
 ];
 
+const FASTAPI_ERROR_MESSAGE = 'Sorry, I could not connect right now. Please try again.';
+
+function mapBackendResponse(payload: Record<string, unknown>): AssistantProcessResult {
+  const backendTask = String(payload.task ?? payload.action ?? payload.type ?? 'answer').toLowerCase();
+  const details = payload.details && typeof payload.details === 'object'
+    ? payload.details as Record<string, unknown>
+    : undefined;
+  const actionType: AssistantProcessResult['actionType'] =
+    backendTask === 'grocery_order' || backendTask === 'grocery' ? 'GROCERY' :
+    backendTask === 'train_search' || backendTask === 'bus_search' || backendTask === 'travel' ? 'TRAVEL' :
+    backendTask === 'reminder' ? 'REMINDER' :
+    backendTask === 'message' ? 'CALL' :
+    backendTask === 'emergency_sos' || backendTask === 'emergency' ? 'EMERGENCY' :
+    backendTask === 'medical_report' ? 'ANSWER' :
+    backendTask === 'call' ? 'CALL' :
+    'ANSWER';
+
+  const rawItems = payload.items ?? details?.items ?? payload.grocery_items ?? payload.products;
+  const items = Array.isArray(rawItems)
+    ? rawItems.map((item) => typeof item === 'string' ? item : String((item as Record<string, unknown>)?.name ?? item))
+    : undefined;
+
+  return {
+    success: payload.success !== false,
+    source: 'fastapi',
+    actionType,
+    spokenText: String(payload.spokenText ?? payload.spoken_text ?? payload.response ?? payload.message ?? 'I am ready to help.'),
+    targetName: payload.targetName as string | undefined ?? payload.target_name as string | undefined,
+    phoneNumber: payload.phoneNumber as string | undefined ?? payload.phone_number as string | undefined,
+    task: actionType === 'REMINDER'
+      ? (details?.task as string | undefined) ?? (details?.reminder_text as string | undefined)
+      : undefined,
+    date: details?.date as string | undefined,
+    time: (details?.time as string | undefined) ?? (payload.reminder_time as string | undefined),
+    items,
+    destination: payload.destination as string | undefined,
+    mode: payload.mode as string | undefined ?? backendTask.replace('_search', ''),
+    emergency: actionType === 'EMERGENCY' || payload.emergency === true,
+  };
+}
+
+// Combines a reminder's date and time into one phrase, e.g. "tomorrow at 6 PM".
+function formatReminderSchedule(date?: string, time?: string): string {
+  const pieces = [date, time ? `at ${time}` : undefined].filter(Boolean) as string[];
+  return pieces.join(' ');
+}
+
+const REMINDER_TIME_PATTERN = /^(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:a\.m\.|p\.m\.|am|pm))$/i;
+const REMINDER_DATE_PATTERN =
+  /^(day after tomorrow|tomorrow|today|tonight|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))$/i;
+const REMINDER_DATE_TIME_PATTERN =
+  /^(day after tomorrow|tomorrow|today|tonight|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:a\.m\.|p\.m\.|am|pm))$/i;
+
+// Detects a reply that is only a date/time (e.g. "6 pm", repeated back while
+// SERA is waiting for the actual task) so it isn't mistaken for the task itself.
+function parseScheduleOnlyReply(text: string): { date?: string; time?: string } | null {
+  const cleaned = text.trim().replace(/[.,!?]+$/, '');
+
+  const dateTimeMatch = cleaned.match(REMINDER_DATE_TIME_PATTERN);
+  if (dateTimeMatch) return { date: dateTimeMatch[1], time: dateTimeMatch[2] };
+
+  const dateMatch = cleaned.match(REMINDER_DATE_PATTERN);
+  if (dateMatch) return { date: dateMatch[1] };
+
+  const timeMatch = cleaned.match(REMINDER_TIME_PATTERN);
+  if (timeMatch) return { time: timeMatch[1] };
+
+  return null;
+}
+
 export default function App() {
   // Navigation View
   const [currentView, setCurrentView] = useState<NavView>('hub');
@@ -224,6 +294,14 @@ export default function App() {
   const [response, setResponse] = useState('');
   const [activeActionType, setActiveActionType] = useState<string>('');
   const [isThinking, setIsThinking] = useState(false);
+
+  // Remembers a reminder's date/time while SERA is waiting for the user to
+  // answer "what should I remind you about?" so the next reply can be
+  // stitched back into a complete reminder request.
+  const [pendingReminderClarification, setPendingReminderClarification] = useState<{
+    date?: string;
+    time?: string;
+  } | null>(null);
 
   // Modals
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -373,91 +451,56 @@ export default function App() {
 
       const trimmed = spokenInput.trim();
       setTranscript(trimmed);
+
+      // If SERA is waiting for a reminder task and this reply is only a
+      // date/time (e.g. the user repeating "6 pm"), it's not the task —
+      // just update what we're waiting on and keep waiting, instead of
+      // turning the fragment into its own reminder.
+      if (pendingReminderClarification) {
+        const scheduleOnly = parseScheduleOnlyReply(trimmed);
+        if (scheduleOnly) {
+          setPendingReminderClarification((prev: { date?: string; time?: string } | null) => ({
+            date: scheduleOnly.date ?? prev?.date,
+            time: scheduleOnly.time ?? prev?.time,
+          }));
+          return;
+        }
+      }
+
       setIsThinking(true);
       setResponse('');
+
+      // If SERA just asked "what would you like me to remind you about...",
+      // treat this reply as the missing task and rebuild a full sentence
+      // (e.g. "remind me to take my medicine tomorrow at 6 PM") instead of
+      // sending the short answer on its own.
+      let messageToSend = trimmed;
+      if (pendingReminderClarification) {
+        const schedule = formatReminderSchedule(pendingReminderClarification.date, pendingReminderClarification.time);
+        messageToSend = schedule ? `remind me to ${trimmed} ${schedule}` : `remind me to ${trimmed}`;
+      }
 
       try {
         let result: AssistantProcessResult;
 
-        if (themeConfig.useGeminiBrain) {
-          const res = await fetch('/api/assistant/process', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              transcript: trimmed,
-              contacts,
-              existingReminders: reminders,
-              existingGroceries: groceries,
-              userProfile,
-            }),
-          });
+        const res = await fetch('/api/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: messageToSend }),
+        });
 
-          if (res.ok) {
-            result = await res.json();
-          } else {
-            throw new Error('Server returned ' + res.status);
-          }
-        } else {
-          // Rule Engine Fallback
-          const lower = trimmed.toLowerCase();
-          if (lower.includes('call') || lower.includes('dial')) {
-            const matched = contacts.find(
-              (c) =>
-                lower.includes(c.name.toLowerCase()) || lower.includes(c.relation.toLowerCase())
-            );
-            const targetName = matched ? matched.name : lower.replace(/call|dial/g, '').trim() || 'contact';
-            result = {
-              success: true,
-              actionType: 'CALL',
-              spokenText: `Calling ${targetName} now.`,
-              targetName,
-              phoneNumber: matched ? matched.phone : '0000000000',
-            };
-          } else if (lower.includes('remind') || lower.includes('reminder') || lower.includes('alarm')) {
-            const task = lower.replace(/remind me to|remind me|set reminder for|set alarm for/gi, '').trim() || 'your task';
-            result = {
-              success: true,
-              actionType: 'REMINDER',
-              spokenText: `Set a reminder for: ${task}.`,
-              task,
-              time: 'Today',
-            };
-          } else if (lower.includes('grocery') || lower.includes('order') || lower.includes('buy') || lower.includes('milk')) {
-            const itemsRaw = lower.replace(/order|buy|groceries|grocery/gi, '').trim() || 'essential groceries';
-            const items = itemsRaw.split(/and|,/).map((s) => s.trim()).filter(Boolean);
-            result = {
-              success: true,
-              actionType: 'GROCERY',
-              spokenText: `Added ${items.join(' and ')} to your grocery cart.`,
-              items,
-            };
-          } else if (lower.includes('train') || lower.includes('bus') || lower.includes('ticket') || lower.includes('book')) {
-            const mode = lower.includes('bus') ? 'Bus' : 'Train';
-            result = {
-              success: true,
-              actionType: 'TRAVEL',
-              spokenText: `Opening ${mode} booking service.`,
-              mode,
-            };
-          } else if (lower.includes('emergency') || lower.includes('help') || lower.includes('pain') || lower.includes('sos')) {
-            result = {
-              success: true,
-              actionType: 'EMERGENCY',
-              spokenText: `Alerting ${userProfile.emergencyContactName} and your emergency team immediately.`,
-              emergency: true,
-            };
-          } else {
-            result = {
-              success: true,
-              actionType: 'ANSWER',
-              spokenText: `I heard you, ${userProfile.name}. How can SERA help you right now?`,
-            };
-          }
-        }
+        if (!res.ok) throw new Error('FastAPI returned ' + res.status);
+        result = mapBackendResponse(await res.json());
 
         setIsThinking(false);
         setResponse(result.spokenText);
         setActiveActionType(result.actionType);
+
+        // Once the reply isn't about a reminder anymore, stop treating the
+        // next message as an answer to an old clarification question.
+        if (result.actionType !== 'REMINDER') {
+          setPendingReminderClarification(null);
+        }
 
         // Record into history
         const newHistItem: HistoryItem = {
@@ -497,7 +540,7 @@ export default function App() {
             const newReminder: Reminder = {
               id: 'rem_' + Date.now(),
               task: result.task,
-              time: result.time || 'Today',
+              time: formatReminderSchedule(result.date, result.time) || 'Today',
               createdAt: new Date().toISOString(),
               completed: false,
               category: 'medication',
@@ -515,6 +558,16 @@ export default function App() {
               },
               ...prev,
             ]);
+
+            // The reminder is complete now, so forget the pending clarification.
+            setPendingReminderClarification(null);
+          } else {
+            // Still no task — remember the date/time so the user's next
+            // reply can be combined with it instead of being sent alone.
+            setPendingReminderClarification({
+              date: result.date,
+              time: result.time,
+            });
           }
           speak(result.spokenText);
         } else if (result.actionType === 'GROCERY') {
@@ -545,12 +598,12 @@ export default function App() {
       } catch (err: any) {
         console.error('Processing error:', err);
         setIsThinking(false);
-        const fallbackText = `I am here for you, ${userProfile.name}. How can I help today?`;
+        const fallbackText = FASTAPI_ERROR_MESSAGE;
         setResponse(fallbackText);
         speak(fallbackText);
       }
     },
-    [contacts, reminders, groceries, userProfile, themeConfig]
+    [contacts, reminders, groceries, userProfile, themeConfig, pendingReminderClarification]
   );
 
   // Speech Recognition Hook
@@ -558,6 +611,7 @@ export default function App() {
     isListening,
     isSpeaking,
     speechSupported,
+    speechError,
     audioLevel,
     availableVoices,
     toggleListening,
@@ -567,6 +621,9 @@ export default function App() {
     themeConfig,
     onTranscriptRecognized: (recognizedText) => {
       processCommand(recognizedText);
+    },
+    onTranscriptUpdate: (liveText) => {
+      setTranscript(liveText);
     },
   });
 
@@ -808,6 +865,7 @@ export default function App() {
                   isSpeaking={isSpeaking}
                   isThinking={isThinking}
                   speechSupported={speechSupported}
+                  speechError={speechError}
                   audioLevel={audioLevel}
                   transcript={transcript}
                   response={response}

@@ -79,12 +79,13 @@ export interface AppNotification {
 
 export interface AssistantProcessResult {
   success: boolean;
-  source?: 'gemini' | 'rule-engine';
+  source?: 'fastapi' | 'gemini' | 'rule-engine';
   actionType: 'CALL' | 'REMINDER' | 'GROCERY' | 'TRAVEL' | 'EMERGENCY' | 'ANSWER';
   spokenText: string;
   targetName?: string;
   phoneNumber?: string;
   task?: string;
+  date?: string;
   time?: string;
   items?: string[];
   destination?: string;
